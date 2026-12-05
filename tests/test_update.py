@@ -509,6 +509,10 @@ exec "$UPDATE_REAL_GIT" "${args[@]}"
         ])
 
     def test_successful_full_upgrade_and_noop_retry(self):
+        plugins = 'EXTERNAL_PLUGINS=["fixture_plugin"]\n'
+        venv_plugin = self.repo / "bot/.venv/lib/site-packages/fixture_plugin/__init__.py"
+        self.write(self.repo / "bot/.env", plugins)
+        self.write(venv_plugin, "# installed plugin fixture\n")
         target = self.incoming("requirements.txt", "bot/migrations/001.sql")
         self.assertIn("Upgrade finished", self.run_tool("--apply", target[:12], okay=True))
         self.assertEqual(self.observed(), [
@@ -516,6 +520,9 @@ exec "$UPDATE_REAL_GIT" "${args[@]}"
             "merge", "pip:install", "pip:check", "migrate", f"start:{API}", f"start:{BOT}",
         ])
         self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), target)
+        self.assertEqual(self.git(self.repo, "status", "--porcelain"), "")
+        self.assertEqual((self.repo / "bot/.env").read_text(encoding="utf-8"), plugins)
+        self.assertEqual(venv_plugin.read_text(encoding="utf-8"), "# installed plugin fixture\n")
         with closing(sqlite3.connect(self.db)) as conn:
             self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 2)
         self.assertEqual(len(list(self.backups.iterdir())), 2)

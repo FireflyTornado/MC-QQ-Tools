@@ -67,6 +67,12 @@ TARGET_GROUP_ID=1 MC_API_TOKEN=demo-api-token MC_NOTIFY_TOKEN=demo-notify-token 
 
 另开一个终端运行 `curl --fail http://127.0.0.1:18765/internal/health` 检查进程。需要接入 NapCat、配置 Bot 或编译插件时，按 [部署与构建说明](docs/deployment.md) 操作。
 
+## 外部 NoneBot2 插件
+
+可信的第三方插件可以独立安装到 Bot 的虚拟环境。安装后，在 `bot/.env` 的 `EXTERNAL_PLUGINS` 中填入 Python 模块名的 JSON 数组并重启 Bot。例如填写 `EXTERNAL_PLUGINS=["your_plugin"]`，将 `your_plugin` 替换为已安装插件的模块名。列表按各模块首次出现的顺序加载。省略该项或设置为 `[]` 时关闭外部插件加载。
+
+外部插件与 Bot 共享进程权限，依赖也与 FastAPI 共用虚拟环境。仅安装可信来源的插件。安装、独立升级、禁用、卸载和故障排查见 [外部插件部署说明](docs/deployment.md#外部-nonebot2-插件)。
+
 ## Minecraft 授权插件 0.7.0
 
 - `OBSERVE` 同步授权名单并记录入服判断。只有成功入服且确认未授权的玩家才会收到可关闭的 QQ 绑定公告。授权服务故障和撤权均允许玩家继续游玩。

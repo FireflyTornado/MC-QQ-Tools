@@ -231,6 +231,55 @@ test "$(curl -sS -o /dev/null -w '%{http_code}' \
   http://127.0.0.1:18765/internal/mc/snapshot)" = 401
 ```
 
+### 外部 NoneBot2 插件
+
+Bot 在 OneBot V11 Adapter 注册和内置插件配置完成后加载外部插件。外部插件可独立于 Auth 和 Sudo 启用，并共用当前 Bot 连接。加载时工作目录为 `/opt/mc-qq-auth/bot`，插件可以从同一份 `bot/.env` 读取自己的配置。使用相对数据路径的插件在进程启动时以该目录为基准。若插件支持配置数据位置，可使用 Git 忽略的 `bot/data/` 或仓库外的受保护目录。
+
+#### 安装并启用
+
+仅由受信任的本地管理员安装来自可信来源的 wheel，并管理生产虚拟环境、服务环境和 `bot/.env` 的写权限。将下例中的 wheel 路径替换为实际文件。安装时同时指定宿主的依赖锁，避免 pip 为满足插件要求而替换宿主锁定的版本。
+
+```sh
+sudo /opt/mc-qq-auth/bot/.venv/bin/python -m pip install \
+  -r /opt/mc-qq-auth/requirements.txt /path/to/your_plugin-VERSION-py3-none-any.whl
+sudo /opt/mc-qq-auth/bot/.venv/bin/python -m pip check
+```
+
+在现有 `/opt/mc-qq-auth/bot/.env` 中填写下列设置，并按插件自己的文档补充配置。保留现有文件的所有权和权限，按本页 systemd 部署的约定使用 root 所有和 `0600` 权限。
+
+```dotenv
+EXTERNAL_PLUGINS=["your_plugin"]
+```
+
+该值必须是 JSON 字符串数组。将 `your_plugin` 替换为插件文档给出的 Python 导入模块名，例如 `some_package.plugin`。路径、URL、Shell 命令和宿主的 `bot`、`plugins` 命名空间不能用于此设置。可在数组中列出多个模块，重复的名称只按第一次出现的位置加载。省略该项或写成 `EXTERNAL_PLUGINS=[]` 会关闭外部插件加载。项目现有的环境变量优先级适用于该设置，若服务环境中也设置了它，以该处的值为准。
+
+```sh
+sudo systemctl restart mc-qq-bot.service
+sudo journalctl -u mc-qq-bot.service -b -n 100 --no-pager
+git -C /opt/mc-qq-auth status --short
+```
+
+在本次启动日志中检查 `[EXTERNAL_PLUGINS]` 的成功条目及汇总，再确认 OneBot 已连接、所需组件已加载，并在目标群验证插件功能和原有指令。成功数包含由其他插件先行加载的已配置模块。启用插件只涉及 Git 忽略的本地配置和虚拟环境，工作树检查应无输出。
+
+#### 独立升级、禁用与卸载
+
+- 升级插件时，用上述 pip 命令安装已审核的新版本 wheel，再运行 `pip check` 并重启 Bot。Bot 和 FastAPI 共用虚拟环境，调整共享包时按共享依赖的维护流程处理。
+- 禁用插件时，从数组移除对应模块并重启 Bot。如果其他启用的插件声明了对它的依赖，也应一并调整这些插件的配置。禁用后可以保留已安装的包和数据。
+- 卸载时先禁用相关插件并重启 Bot，再用同一解释器执行 `-m pip uninstall your-plugin`，随后运行 `pip check`。将 `your-plugin` 替换为实际发行包名。按插件文档单独处理数据文件。
+- 宿主升级只在锁文件变化时安装宿主锁定的依赖，并运行现有 `pip check`。该过程会保留额外安装的插件包，但新的依赖版本可能与插件冲突，也可能影响 FastAPI。应先核对兼容性。重建虚拟环境后须重新安装所需的外部插件 wheel，再运行 `pip check`。
+
+#### 故障排查与权限
+
+如果日志提示跳过外部插件，先检查 JSON 格式和模块名。单个插件加载失败时，根据日志中的模块名核对发行包是否安装到了 `bot/.venv`，运行 `pip check`，再核对 Python、NoneBot2、OneBot V11 的版本要求以及插件配置。可用该解释器运行 `-m pip show <发行包名>` 核对安装位置。没有启动日志时确认有效配置和 `LOG_LEVEL`。默认 `INFO` 可显示成功条目及汇总。
+
+外部加载日志使用安全的错误摘要，因为原始导入异常可能携带凭据。普通导入失败后 Bot 会继续尝试其余模块。启用入口是本地启动配置。外部代码在 Bot 进程内以服务用户权限运行，能够访问该用户可读的凭据和数据。第三方指令的使用范围和权限由插件控制，启用前应核对。加载失败也可能留下模块已经注册的回调等副作用，运行中的插件异常、阻塞或主动退出也可能影响整个 Bot。排查时可先移除故障插件并重启，再按插件自己的文档诊断。对外分享日志前应检查插件自行记录的内容。
+
+#### 从手动加载迁移
+
+已通过修改 `bot/bot.py` 手动加载插件的部署，可保留原有虚拟环境、插件配置和运行数据。先将本地源码差异保存到仓库外的私有目录，再撤回手动添加的导入或 `nonebot.load_plugin(...)` 调用。若手动修改已经提交并使生产分支与上游分叉，先在维护窗口处理该本地提交并恢复可快进的部署分支。
+
+在现有 `bot/.env` 添加插件模块名，沿用已安装的兼容 wheel 并运行 `pip check`。核对 `git status --short` 无输出后，按下文升级至包含外部插件机制的版本。升级工具会重启 Bot 并使用新配置，手工升级时按维护流程重启 Bot。启动后核对外部插件汇总、OneBot 连接、原有指令和 Git 工作树。
+
 ### 安全升级工具
 
 `deploy/update.sh` 用于 Ubuntu 24.04 上的人工升级。它兼容原仓库 `FireflyTornado/MC-qq-auth-BF656` 和新仓库 `FireflyTornado/MC-QQ-Tools` 的 HTTPS 与 SSH 地址。现有部署继续使用 `/opt/mc-qq-auth`，其中的运行配置、数据库、虚拟环境和 NapCat 数据可直接沿用。

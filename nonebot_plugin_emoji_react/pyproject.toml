@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nonebot-plugin-emoji-react"
+version = "0.1.1"
+description = "React to a quoted QQ group message via NapCat"
+requires-python = ">=3.11"
+dependencies = [
+    "nonebot2>=2.5,<3",
+    "nonebot-adapter-onebot>=2.4.6,<3",
+    "emoji>=2.12,<3",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

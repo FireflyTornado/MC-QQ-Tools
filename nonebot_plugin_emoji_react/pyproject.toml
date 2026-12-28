@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nonebot-plugin-emoji-react"
-version = "0.1.1"
+version = "0.2.0"
 description = "React to a quoted QQ group message via NapCat"
 requires-python = ">=3.11"
 dependencies = [

@@ -396,6 +396,20 @@ docker compose up -d napcat
 
 Compose 将 WebUI 映射到本机 `6099`，将容器内的 OneBot WebSocket `3001` 映射到本机 `13001`。两个宿主机端口均绑定回环地址。在 NapCat 中配置 OneBot 正向 WebSocket 服务及其 Token，Bot 的默认模板连接 `ws://127.0.0.1:13001/`。
 
+### NapCat 容器日志轮转
+
+仓库默认使用 Docker 的 `json-file` 日志驱动，单个日志文件达到 `10m` 时轮转，最多保留 3 个文件（含当前文件）。此限制仅适用于容器标准输出和标准错误，`napcat/data/` 下的聊天媒体和应用日志仍需单独管理。
+
+跨越本次 Compose 变更时，`deploy/update.sh --apply` 会要求[手工升级](#手工升级流程)。如果已在本地加入相同的日志配置，先在仓库外备份并核对差异，仅在确认没有其他定制后恢复被修改的跟踪文件。若使用了只包含相同日志设置的 `compose.override.yaml`，更新后可将它移至仓库外备份。
+
+更新后在 `napcat/` 目录运行 `docker compose config --quiet`，再用以下命令检查运行中容器的实际配置。
+
+```sh
+docker inspect --format '{{json .HostConfig.LogConfig}}' mc-qq-napcat
+```
+
+若驱动和两个参数已经一致，无需为此次变更重建容器。若不一致，在维护窗口执行 `docker compose up -d --force-recreate napcat`，随后重新检查日志配置、QQ 登录状态和 OneBot 连接。重建会短暂中断连接。
+
 ## HTTPS/WSS 反向代理边界
 
 FastAPI 按上面的命令监听回环地址。授权快照 `/internal/mc/snapshot` 和封禁名单 `/internal/mc/banlist` 共用现有 HTTPS 域名、证书和 FastAPI 上游。Nginx 可在现有 HTTPS `server` 块内引入 [共用 HTTP 规则](../deploy/nginx/mc-qq-api-http.conf)，替换原来的 `/internal/mc/snapshot` 单路径规则。如果已经为 `/internal/mc/banlist` 建了单独规则，一并替换。原规则上的来源限制应应用到共用规则。封禁上报需要允许 `GET` 和 `PUT`。

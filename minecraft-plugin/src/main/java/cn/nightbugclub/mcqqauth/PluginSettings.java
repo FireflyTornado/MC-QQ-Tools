@@ -49,6 +49,23 @@ final class PluginSettings {
         );
     }
 
+    static FakePlayerPolicy readFakePlayers(ConfigurationSection config, java.util.logging.Logger logger) {
+        Object enabled = config.get("fake-players.enabled", false);
+        if (Boolean.FALSE.equals(enabled)) {
+            return FakePlayerPolicy.DISABLED;
+        }
+        if (Boolean.TRUE.equals(enabled)
+                && config.get("fake-players.prefix", null) instanceof String prefix && !prefix.isBlank()
+                && config.get("fake-players.min-id", null) instanceof Integer min && min > 0
+                && config.get("fake-players.max-id", null) instanceof Integer max && max >= min
+                && config.get("fake-players.digits", null) instanceof Integer digits
+                && digits >= Integer.toString(max).length() && digits <= 10) {
+            return new FakePlayerPolicy(prefix, min, max, digits);
+        }
+        logger.warning("fake-players 配置无效，机器人豁免已关闭。请检查开关、前缀、编号范围和位数。");
+        return FakePlayerPolicy.DISABLED;
+    }
+
     static Mode readMode(ConfigurationSection config) {
         // Ignore the bundled template default for existing installations.
         return parseMode(config.get("mode", Mode.ENFORCE.name()));

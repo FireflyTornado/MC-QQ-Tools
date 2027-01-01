@@ -468,12 +468,23 @@ class ObserveNoticeTest {
         verify(logger).info("[OBSERVE] Player Steve: UNAUTHORIZED");
     }
 
+    @Test
+    void botNeverCreatesAnObservationOrReminder() {
+        Client bot = new Client("[AI]_001");
+        join(bot);
+        ready();
+        notice.onSynchronized();
+        assertNoNotice(bot);
+        verify(logger, never()).info(contains("[AI]_001"));
+    }
+
     private void start(boolean enabled, int cooldown) {
         var config = new YamlConfiguration();
         config.set("observe.notice.enabled", enabled);
         config.set("observe.notice.cooldown-seconds", cooldown);
         config.set("observe.notice.group-number", "123456789012");
-        notice = new ObserveNotice(plugin, modes, () -> view, NoticeSettings.read(config), clock::get);
+        notice = new ObserveNotice(plugin, modes, () -> view, NoticeSettings.read(config), clock::get,
+                new FakePlayerPolicy("[AI]_", 1, 128, 3));
     }
 
     private EventExecutor authMeLoginExecutor() {

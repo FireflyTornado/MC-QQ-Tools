@@ -27,6 +27,7 @@ public final class MCQQAuthPlugin extends JavaPlugin {
     private ObserveNotice observeNotice;
     private BanListMonitor banListMonitor;
     private BanListReporter banListReporter;
+    private FakePlayerPolicy fakePlayers;
     private boolean changingMode;
 
     @Override
@@ -48,6 +49,9 @@ public final class MCQQAuthPlugin extends JavaPlugin {
             getLogger().severe("授权配置无效，新登录已拒绝。 " + e.getMessage());
             config = new YamlConfiguration();
         }
+        // Read before applying template defaults so existing installations stay opted out.
+        fakePlayers = PluginSettings.readFakePlayers(config, getLogger());
+        getLogger().info(fakePlayers.status());
         config.setDefaults(YamlConfiguration.loadConfiguration(
                 new InputStreamReader(getResource("config.yml"), StandardCharsets.UTF_8)));
         AuthorizationModeController controller = new AuthorizationModeController(initialMode);
@@ -55,10 +59,10 @@ public final class MCQQAuthPlugin extends JavaPlugin {
         AuthorizationListener gate = new AuthorizationListener(controller, this::view, server::getOnlinePlayers,
                 config.getString("messages.unauthorized"),
                 config.getString("messages.not-ready"),
-                config.getString("messages.revoked"));
+                config.getString("messages.revoked"), fakePlayers);
         listener = gate;
         ObserveNotice notice = new ObserveNotice(this, controller, this::view, NoticeSettings.read(config),
-                System::nanoTime);
+                System::nanoTime, fakePlayers);
         observeNotice = notice;
         server.getPluginManager().registerEvents(gate, this);
         server.getPluginManager().registerEvents(notice, this);
@@ -197,6 +201,7 @@ public final class MCQQAuthPlugin extends JavaPlugin {
         }
         if (args[0].equalsIgnoreCase("mode")) {
             if (args.length == 1) {
+                sender.sendMessage("[MCQQAuth] " + fakePlayers.status());
                 sender.sendMessage("[MCQQAuth] 当前模式：" + mode);
                 String policy = mode == Mode.OBSERVE ? "观察授权状态，不执行登录拦截与在线撤权。"
                         : view().ready() ? "验证新登录并执行在线撤权，切换时获得豁免的会话除外。"

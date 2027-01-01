@@ -122,7 +122,7 @@ class AuthorizationListenerTest {
         doAnswer(call -> online.remove(steve)).when(steve).kickPlayer("已撤销");
         doAnswer(call -> online.remove(alex)).when(alex).kickPlayer("已撤销");
         AuthorizationListener listener = new AuthorizationListener(modes, view::get, () -> online,
-                "未授权", "未就绪", "已撤销");
+                "未授权", "未就绪", "已撤销", FakePlayerPolicy.DISABLED);
         setSnapshot(2, true);
         queueScan(listener);
         mainTasks.remove().run();
@@ -140,7 +140,7 @@ class AuthorizationListenerTest {
         when(reconnected.getUniqueId()).thenReturn(id);
         List<Player> online = new ArrayList<>(List.of(protectedPlayer, previouslyAuthorized, laterAuthorized));
         AuthorizationListener listener = new AuthorizationListener(modes, view::get, () -> online,
-                "未授权", "未就绪", "已撤销");
+                "未授权", "未就绪", "已撤销", FakePlayerPolicy.DISABLED);
         modes.switchTo(OBSERVE);
         setSnapshot(1, true, "bb");
         listener.protectCurrentSessions(view.get());
@@ -224,7 +224,7 @@ class AuthorizationListenerTest {
                 throw new AssertionError(e);
             }
             return view.get();
-        }, List::of, "未授权", "未就绪", "已撤销");
+        }, List::of, "未授权", "未就绪", "已撤销", FakePlayerPolicy.DISABLED);
         AsyncPlayerPreLoginEvent first = preLogin("Steve");
         var pending = new java.util.concurrent.FutureTask<Void>(() -> {
             listener.onPreLogin(first);
@@ -276,13 +276,38 @@ class AuthorizationListenerTest {
         verify(remaining, never()).kickPlayer(anyString());
     }
 
+    @Test
+    void botSkipsLoginAndBothOnlineChecksWithoutOverridingBans() {
+        Player bot = player("[AI]_128");
+        Player human = player("Steve");
+        var gate = new AuthorizationListener(modes, view::get, () -> List.of(bot, human),
+                "未授权", "未就绪", "已撤销", new FakePlayerPolicy("[AI]_", 1, 128, 3));
+        var login = new PlayerLoginEvent(bot, "localhost", InetAddress.getLoopbackAddress());
+        gate.onLogin(login);
+        assertEquals(PlayerLoginEvent.Result.ALLOWED, login.getResult());
+        login.disallow(PlayerLoginEvent.Result.KICK_BANNED, "原版封禁");
+        gate.onLogin(login);
+        assertEquals(PlayerLoginEvent.Result.KICK_BANNED, login.getResult());
+        gate.onJoin(new PlayerJoinEvent(bot, ""));
+        setSnapshot(1, true);
+        queueScan(gate);
+        mainTasks.remove().run();
+        verify(human).kickPlayer("已撤销");
+        doAnswer(call -> {
+            when(human.isOnline()).thenReturn(false);
+            return null;
+        }).when(human).kickPlayer("已撤销");
+        assertEquals(new AuthorizationListener.OnlineCheck(1, 1, true), gate.kickUnauthorizedOnline());
+        verify(bot, never()).kickPlayer(anyString());
+    }
+
     private void queueScan(AuthorizationListener listener) {
         modes.scheduleSync(mainTasks::add, listener::checkOnlinePlayers);
     }
 
     private AuthorizationListener listener(Player... online) {
         return new AuthorizationListener(modes, view::get, () -> List.of(online),
-                "未授权", "未就绪", "已撤销");
+                "未授权", "未就绪", "已撤销", FakePlayerPolicy.DISABLED);
     }
 
     private void setSnapshot(long version, boolean ready, String... names) {

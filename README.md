@@ -73,12 +73,27 @@ TARGET_GROUP_ID=1 MC_API_TOKEN=demo-api-token MC_NOTIFY_TOKEN=demo-notify-token 
 
 外部插件与 Bot 共享进程权限，依赖也与 FastAPI 共用虚拟环境。仅安装可信来源的插件。安装、独立升级、禁用、卸载和故障排查见 [外部插件部署说明](docs/deployment.md#外部-nonebot2-插件)。
 
-## Minecraft 授权插件 0.7.0
+## Minecraft 授权插件 0.8.0
 
 - `OBSERVE` 同步授权名单并记录入服判断。只有成功入服且确认未授权的玩家才会收到可关闭的 QQ 绑定公告。授权服务故障和撤权均允许玩家继续游玩。
 - `ENFORCE` 对新登录执行白名单检查，在服务未就绪时拒绝准入，并按已确认的新名单移出失去授权的在线玩家。
 
 管理员可用 `/mcqqauth mode` 查询模式，用 `/mcqqauth mode observe` 或 `/mcqqauth mode enforce` 在线切换。现有 HTTPS/WSS 连接和授权名单继续使用，保存后的模式会在重启时恢复。开启强制模式时，已在线的未授权或状态未知玩家获得当前连接的豁免。需要立即检查在线玩家时，可在授权就绪后执行 `/mcqqauth mode enforce --kick-online`。
+
+新安装默认启用机器人名称豁免。旧配置缺少此项时关闭。升级时将以下内容加入插件 `config.yml` 顶层并重启，用 `/mcqqauth mode` 查看生效范围。
+
+```yaml
+fake-players:
+  enabled: true
+  prefix: "[AI]_"
+  min-id: 1
+  max-id: 128
+  digits: 3
+```
+
+**仅凭名称放行，请先确认外部玩家无法冒用这些名称。** 前缀区分大小写，后接固定位数的 ASCII 数字，包含两端编号。以上配置匹配 `[AI]_001` 至 `[AI]_128`。匹配者在授权服务离线时也跳过 QQ 准入检查，不参与在线复查、`--kick-online` 统计或观察提醒。原版封禁和其他插件限制仍然有效。
+
+设置 `enabled: false` 可关闭。启用时需提供非空前缀、正整数编号范围和足以容纳最大编号的位数（最多 10 位）。参数无效时插件会警告并关闭豁免。
 
 新安装默认使用 `OBSERVE`。旧配置缺少 `mode` 时继续使用 `ENFORCE`。从 0.3.2 升级可沿用现有配置，继续支持服务端 Ping/Pong 和 1–16 位游戏名。公告、Token 等设置在启动时读取。操作与回滚步骤见 [Minecraft 插件部署说明](docs/deployment.md#minecraft-插件构建)。
 

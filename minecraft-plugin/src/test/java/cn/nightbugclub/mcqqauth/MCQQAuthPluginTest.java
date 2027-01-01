@@ -86,6 +86,7 @@ class MCQQAuthPluginTest {
         verify(admin).sendMessage("入服公告：已启用");
         clearInvocations(admin);
         execute(admin, "mode");
+        verify(admin).sendMessage("[MCQQAuth] 机器人豁免：已关闭");
         verify(admin).sendMessage("[MCQQAuth] 当前模式：OBSERVE");
         verify(admin).sendMessage("[MCQQAuth] 当前策略：观察授权状态，不执行登录拦截与在线撤权。");
         verifyNoMoreInteractions(ignoreStubs(admin));
@@ -283,6 +284,38 @@ class MCQQAuthPluginTest {
             assertEquals(AsyncPlayerPreLoginEvent.Result.ALLOWED, preLogin("A").getLoginResult());
             verify(online, never()).kickPlayer(anyString());
         }
+    }
+
+    @Test
+    void fakePlayersUseExactConfiguredNamesEvenWhenOffline() throws Exception {
+        start("""
+                mode: ENFORCE
+                fake-players:
+                  enabled: true
+                  prefix: "[AI]_"
+                  min-id: 1
+                  max-id: 128
+                  digits: 3
+                """);
+        for (int i = 1; i <= 128; i++) {
+            String name = String.format(java.util.Locale.ROOT, "[AI]_%03d", i);
+            assertEquals(AsyncPlayerPreLoginEvent.Result.ALLOWED, preLogin(name).getLoginResult(), name);
+        }
+        for (String name : java.util.List.of("[AI]_000", "[AI]_129", "[AI]_1", "[AI]_0001",
+                "[ai]_001", "[AI]_ABC", "[AI]_001_x", "AI_001", "[AI]_００１", "[AI]_+01", "Steve")) {
+            assertEquals(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, preLogin(name).getLoginResult(), name);
+        }
+        CommandSender admin = admin(CommandSender.class);
+        execute(admin, "mode");
+        verify(admin).sendMessage(contains("[AI]_001 ~ [AI]_128，共 128 个名称"));
+    }
+
+    @Test
+    void invalidRangeDisablesExemptionWithoutDisablingAuth() throws Exception {
+        start("mode: ENFORCE\nfake-players: {enabled: true, prefix: '[AI]_', min-id: 1, max-id: 128, digits: 2}");
+        verify(logger).warning(contains("fake-players"));
+        assertEquals(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, preLogin("[AI]_01").getLoginResult());
+        assertLoginDenied();
     }
 
     private void start(String yaml) throws Exception {

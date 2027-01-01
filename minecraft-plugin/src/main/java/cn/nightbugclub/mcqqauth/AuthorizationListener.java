@@ -20,6 +20,7 @@ import java.util.function.Supplier;
 public final class AuthorizationListener implements Listener {
     record OnlineCheck(int checked, int kicked, boolean complete) {}
 
+    private final FakePlayerPolicy fakePlayers;
     private final AuthorizationModeController modes;
     private final Supplier<AuthorizationService.View> view;
     private final Supplier<Collection<? extends Player>> onlinePlayers;
@@ -31,7 +32,8 @@ public final class AuthorizationListener implements Listener {
 
     AuthorizationListener(AuthorizationModeController modes, Supplier<AuthorizationService.View> view,
                           Supplier<Collection<? extends Player>> onlinePlayers,
-                          String unauthorized, String notReady, String revoked) {
+                          String unauthorized, String notReady, String revoked, FakePlayerPolicy fakePlayers) {
+        this.fakePlayers = fakePlayers;
         this.modes = modes;
         this.view = view;
         this.onlinePlayers = onlinePlayers;
@@ -76,7 +78,7 @@ public final class AuthorizationListener implements Listener {
 
     void protectCurrentSessions(AuthorizationService.View current) {
         for (Player player : onlinePlayers.get()) {
-            if (current.status(player.getName()) != PlayerStatus.AUTHORIZED) {
+            if (!fakePlayers.matches(player.getName()) && current.status(player.getName()) != PlayerStatus.AUTHORIZED) {
                 exemptions.add(player);
             }
         }
@@ -94,7 +96,7 @@ public final class AuthorizationListener implements Listener {
             if (!modes.isCurrent(policy)) {
                 return;
             }
-            if (!player.isOnline()) {
+            if (!player.isOnline() || fakePlayers.matches(player.getName())) {
                 continue;
             }
             // Only a confirmed snapshot queues a scan. Disconnects alone leave that roster intact.
@@ -117,7 +119,7 @@ public final class AuthorizationListener implements Listener {
             return new OnlineCheck(checked, kicked, false);
         }
         for (Player player : List.copyOf(onlinePlayers.get())) {
-            if (!player.isOnline()) {
+            if (!player.isOnline() || fakePlayers.matches(player.getName())) {
                 continue;
             }
             PlayerStatus status = view.get().status(player.getName());
@@ -137,7 +139,7 @@ public final class AuthorizationListener implements Listener {
     }
 
     private String denial(String name, String unauthorizedMessage) {
-        if (modes.mode() != PluginSettings.Mode.ENFORCE) {
+        if (modes.mode() != PluginSettings.Mode.ENFORCE || fakePlayers.matches(name)) {
             return null;
         }
         return switch (view.get().status(name)) {

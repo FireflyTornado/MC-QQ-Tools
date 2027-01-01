@@ -4,6 +4,14 @@
 # 新安装使用观察模式。升级时，已有配置缺少 mode 则继续使用 ENFORCE。
 mode: OBSERVE
 
+# 仅按名称豁免 QQ 认证。请确保外部玩家无法冒用这些名称。旧配置缺少此项时关闭。
+fake-players:
+  enabled: true
+  prefix: "[AI]_"
+  min-id: 1
+  max-id: 128
+  digits: 3
+
 # 观察模式下向未授权玩家显示的入服提示
 observe:
   notice:

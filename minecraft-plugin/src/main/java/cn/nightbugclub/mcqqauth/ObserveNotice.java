@@ -38,6 +38,7 @@ final class ObserveNotice implements Listener {
     private static final int CONFIRM_SLOT = 22;
 
     private final Plugin plugin;
+    private final FakePlayerPolicy fakePlayers;
     private final AuthorizationModeController modes;
     private final Supplier<AuthorizationService.View> view;
     private final NoticeSettings settings;
@@ -48,8 +49,9 @@ final class ObserveNotice implements Listener {
     private boolean closed;
 
     ObserveNotice(Plugin plugin, AuthorizationModeController modes, Supplier<AuthorizationService.View> view,
-                  NoticeSettings settings, LongSupplier nanoTime) {
+                  NoticeSettings settings, LongSupplier nanoTime, FakePlayerPolicy fakePlayers) {
         this.plugin = plugin;
+        this.fakePlayers = fakePlayers;
         this.modes = modes;
         this.view = view;
         this.settings = settings;
@@ -95,6 +97,9 @@ final class ObserveNotice implements Listener {
             return;
         }
         Player player = event.getPlayer();
+        if (fakePlayers.matches(player.getName())) {
+            return;
+        }
         UUID id = player.getUniqueId();
         Visit previous = visits.get(id);
         if (previous != null) {

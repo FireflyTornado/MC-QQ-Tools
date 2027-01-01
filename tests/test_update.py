@@ -35,10 +35,12 @@ class ServiceAuthModeTests(unittest.TestCase):
             "Group": "",
         }
 
+        expected_unit = API
+
         def run(command, **kwargs):
             if command[0] == "busctl":
                 if command[3] == "call":
-                    self.assertEqual(command[-3:], ["LoadUnit", "s", API])
+                    self.assertEqual(command[-3:], ["LoadUnit", "s", expected_unit])
                     data = [path]
                 else:
                     self.assertEqual(command[5], path)
@@ -53,10 +55,14 @@ class ServiceAuthModeTests(unittest.TestCase):
             self.assertEqual(Path(private_file).read_text(encoding="utf-8"), expected)
             self.assertNotIn("secret", " ".join(command))
             self.assertEqual(json.loads(kwargs["input"]), properties["UnsetEnvironment"])
+            if command[-1] == "plugins":
+                return subprocess.CompletedProcess(command, 0, json.dumps(["nonebot_plugin_demo"] * 2))
             return subprocess.CompletedProcess(command, 0, "1 0\n")
 
         with patch.object(service_auth_mode.subprocess, "run", side_effect=run):
             self.assertEqual(service_auth_mode.service_component_modes(API), "1 0")
+            expected_unit = BOT
+            self.assertEqual(service_auth_mode.service_component_modes(BOT, plugins=True), '["nonebot_plugin_demo"]')
 
 
 def local_path(value):
@@ -180,9 +186,24 @@ def mock_command(name, args):
                 print(conn.execute(operation).fetchone()[0])
             return 0
     if name == "python":
+        if args[:3] == ["-I", "-B", "deploy/plugin_update.py"]:
+            if args[3] == "prepare":
+                record("plugin:prepare")
+                assert all(v == "active" for v in state.values())
+                return int("build-fails" in faults)
+            sys.path.insert(0, str(SOURCE.parents[1]))
+            from deploy.plugin_update import plan
+            plan(args[4], args[5], json.load(sys.stdin))
+            return 0
         if args[:3] == ["-I", "-B", "deploy/service_auth_mode.py"]:
             unit = args[3]
             assert unit in (API, BOT)
+            if "--plugins" in args:
+                if "plugin-changed" in faults and "backup:online" in events.read_text(encoding="utf-8"):
+                    print("[]")
+                else:
+                    print('["nonebot_plugin_demo", "nonebot_plugin_external"]')
+                return 0
             if (unit == API and "service-probe-fails" in faults) or (unit == BOT and "bot-probe-fails" in faults):
                 return 1
             auth, sudo = auth_enabled, sudo_enabled
@@ -385,6 +406,34 @@ exec "$UPDATE_REAL_GIT" "${args[@]}"
         self.write(self.repo / "README.md", "modified\n")
         self.assertIn("Worktree has local modifications", self.run_tool())
         self.assertEqual(self.observed(), [])
+
+    def test_empty_ignore_and_bounded_worktree_diagnostics(self):
+        for index in range(32):
+            self.write(self.repo / f"artifacts/{index}.txt", "ignored content")
+        self.write(self.repo / "README.md", "")
+        output = self.run_tool()
+        self.assertIn("tracked file is empty", output)
+        self.assertIn("artifacts/ 32", output)
+        self.assertNotIn("artifacts/31.txt", output)
+        self.write(self.repo / ".gitignore", "")
+        output = self.run_tool()
+        self.assertIn("empty .gitignore", output)
+        self.assertNotIn("bot/data", output)
+
+    def test_managed_plugin_preflight_and_install(self):
+        root = self.upstream / "plugins/nonebot_plugin_demo"
+        self.write(root / "pyproject.toml", '[project]\nname="nonebot-plugin-demo"\nversion="1.0"\n')
+        self.write(root / "src/nonebot_plugin_demo/__init__.py", "raise RuntimeError()\n")
+        target = self.commit_upstream()
+        out = self.run_tool("--check", okay=True)
+        self.assertIn("external; retain", out)
+        self.assertIn("API=1 Bot=1", out)
+        self.assertIn("offline dependency preflight failed", self.run_tool("--apply", target, faults=("build-fails",)))
+        self.assertEqual(self.observed(), ["fetch", "fetch", "plugin:prepare"])
+        self.assertIn("EXTERNAL_PLUGINS changed", self.run_tool("--apply", target, faults=("plugin-changed",)))
+        self.assertNotIn(f"stop:{BOT}", self.observed())
+        self.run_tool("--apply", target, okay=True)
+        self.assertIn("pip:install", self.observed())
 
     def test_ignored_incoming_collision(self):
         path = "bot/messages.yml"

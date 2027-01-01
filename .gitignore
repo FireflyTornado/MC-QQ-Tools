@@ -59,6 +59,14 @@ __pycache__/
 .coverage
 .coverage.*
 htmlcov/
+**/build/
+**/dist/
+*.egg-info/
+*.whl
+
+# Production-only Compose customizations
+/napcat/compose.override.yaml
+/napcat/compose.override.yml
 
 # Java and Maven build products
 /plugins/MCQQAuth/

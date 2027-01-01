@@ -69,6 +69,8 @@ TARGET_GROUP_ID=1 MC_API_TOKEN=demo-api-token MC_NOTIFY_TOKEN=demo-notify-token 
 
 ## 外部 NoneBot2 插件
 
+仓库维护的插件统一放在 `plugins/<模块名>/`，例如 [Emoji React](plugins/nonebot_plugin_emoji_react/README.md)。将模块名加入 `EXTERNAL_PLUGINS` 后，使用现有的 `deploy/update.sh --check` 查看安装计划，审核目标提交后再用 `--apply` 安装或升级。未启用的插件不会自动安装，已安装的更高版本会保留。详见[仓库插件部署说明](docs/deployment.md#仓库管理的插件)。
+
 可信的第三方插件可以独立安装到 Bot 的虚拟环境。安装后，在 `bot/.env` 的 `EXTERNAL_PLUGINS` 中填入 Python 模块名的 JSON 数组并重启 Bot。例如填写 `EXTERNAL_PLUGINS=["your_plugin"]`，将 `your_plugin` 替换为已安装插件的模块名。列表按各模块首次出现的顺序加载。省略该项或设置为 `[]` 时关闭外部插件加载。
 
 外部插件与 Bot 共享进程权限，依赖也与 FastAPI 共用虚拟环境。仅安装可信来源的插件。安装、独立升级、禁用、卸载和故障排查见 [外部插件部署说明](docs/deployment.md#外部-nonebot2-插件)。

@@ -1,6 +1,7 @@
 """Resolve the configured Auth and Sudo modes for the installed service's next start."""
 
 import json
+import keyword
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +23,11 @@ from app_config import load_config, read_switch
 from sudo_config import read_sudo_qq_ids
 
 config = load_config()
-print(int(read_switch(config, "MC_AUTH_ENABLED", default=True)), int(bool(read_sudo_qq_ids(config))))
+if sys.argv[2] == "plugins":
+    raw = config.get("EXTERNAL_PLUGINS")
+    print(json.dumps(json.loads(raw) if raw is not None else []))
+else:
+    print(int(read_switch(config, "MC_AUTH_ENABLED", default=True)), int(bool(read_sudo_qq_ids(config))))
 """
 
 
@@ -34,7 +39,7 @@ def bus_data(*args):
     return json.loads(result.stdout)["data"]
 
 
-def service_component_modes(unit: str) -> str:
+def service_component_modes(unit: str, *, plugins=False) -> str:
     path, = bus_data("call", SYSTEMD, "/org/freedesktop/systemd1", f"{SYSTEMD}.Manager", "LoadUnit", "s", unit)
 
     def property_value(name):
@@ -68,10 +73,19 @@ def service_component_modes(unit: str) -> str:
             command.append(f"--property=EnvironmentFile={'-' if optional else ''}{filename}")
         bot_dir = Path(__file__).resolve().parents[1] / "bot"
         result = subprocess.run(
-            [*command, "--", sys.executable, "-I", "-B", "-c", PROBE, str(bot_dir)],
+            [*command, "--", sys.executable, "-I", "-B", "-c", PROBE, str(bot_dir),
+             "plugins" if plugins else "modes"],
             input=json.dumps(unset), capture_output=True, check=True, text=True, encoding="utf-8", timeout=20,
         )
     mode = result.stdout.strip()
+    if plugins:
+        names = json.loads(mode)
+        if not isinstance(names, list) or not all(
+            isinstance(name, str) and all(part.isidentifier() and not keyword.iskeyword(part)
+                                          for part in name.split(".")) for name in names
+        ):
+            raise ValueError("Invalid EXTERNAL_PLUGINS")
+        return json.dumps(list(dict.fromkeys(names)))
     if mode not in {"0 0", "0 1", "1 0", "1 1"}:
         raise ValueError("Unexpected component modes")
     return mode
@@ -79,6 +93,6 @@ def service_component_modes(unit: str) -> str:
 
 if __name__ == "__main__":
     try:
-        print(service_component_modes(sys.argv[1]))
+        print(service_component_modes(sys.argv[1], plugins=sys.argv[2:] == ["--plugins"]))
     except (OSError, subprocess.SubprocessError, LookupError, ValueError, TypeError):
         sys.exit("Unable to resolve the installed unit's component modes.")

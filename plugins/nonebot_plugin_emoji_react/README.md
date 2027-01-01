@@ -6,15 +6,19 @@
 
 ## 安装
 
+生产环境推荐使用[仓库升级工具](../../docs/deployment.md#仓库管理的插件)。先按下文配置 `EXTERNAL_PLUGINS`，再运行 `--check` 核对计划并用 `--apply` 安装。已安装 0.2.0 的服务器可直接沿用。
+
+### 手工安装
+
 在已部署的 MC-QQ-Tools 仓库根目录，使用运行 Bot 的 Python 虚拟环境。以下命令沿用项目的 Linux 部署路径。
 
 ```sh
 cd /opt/mc-qq-auth
-sudo bot/.venv/bin/python -m pip install -r requirements.txt ./nonebot_plugin_emoji_react
+sudo bot/.venv/bin/python -m pip install -r requirements.txt ./plugins/nonebot_plugin_emoji_react
 sudo bot/.venv/bin/python -m pip check
 ```
 
-如果只上传了预构建的 wheel，将安装命令最后的目录替换为 wheel 文件路径。pip 会安装额外的 emoji 依赖。Windows 下激活 Bot 的虚拟环境后可执行 `python -m pip install -r requirements.txt ./nonebot_plugin_emoji_react`。
+如果只上传了预构建的 wheel，将安装命令最后的目录替换为 wheel 文件路径。pip 会安装额外的 emoji 依赖。Windows 下激活 Bot 的虚拟环境后可执行 `python -m pip install -r requirements.txt ./plugins/nonebot_plugin_emoji_react`。
 
 在 `bot/.env` 的 `EXTERNAL_PLUGINS` 数组中加入模块名，保留其他插件。只启用本插件时可写成
 
@@ -44,6 +48,6 @@ sudo journalctl -u mc-qq-bot.service -b -n 100 --no-pager
 在已安装宿主依赖和插件的测试环境中，从仓库根目录执行
 
 ```sh
-python -m unittest discover -s nonebot_plugin_emoji_react/tests -v
-python -m pip wheel --no-deps ./nonebot_plugin_emoji_react -w ./nonebot_plugin_emoji_react/dist
+python -m unittest discover -s plugins/nonebot_plugin_emoji_react/tests -v
+python -m pip wheel --no-deps ./plugins/nonebot_plugin_emoji_react -w ./plugins/nonebot_plugin_emoji_react/dist
 ```

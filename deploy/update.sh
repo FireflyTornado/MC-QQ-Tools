@@ -7,7 +7,7 @@ readonly PROJECT=/opt/mc-qq-auth BACKUPS=/opt/mc-qq-auth-backups
 readonly REPO=FireflyTornado/MC-QQ-Tools LEGACY_REPO=FireflyTornado/MC-qq-auth-BF656
 readonly API=mc-qq-api.service BOT=mc-qq-bot.service
 readonly DB="$PROJECT/bot/data/auth.db" PYTHON="$PROJECT/bot/.venv/bin/python"
-readonly -a PROTECTED=(bot/.env napcat/.env bot/data napcat/data bot/.venv)
+readonly -a PROTECTED=(bot/.env napcat/.env bot/data napcat/data bot/.venv napcat/compose.override.yaml napcat/compose.override.yml)
 mode=check
 local_only=0
 phase=preflight
@@ -113,7 +113,7 @@ origin=$(repo_git remote get-url --all origin)
 expected_origin "$origin" || die 'Origin is not the expected GitHub repository.'
 log "Worktree $PROJECT, main $head, origin $origin."
 clean_worktree() {
-    local marker changes flags
+    local marker changes flags line path shown=0
     for marker in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply sequencer; do
         [[ ! -e .git/$marker && ! -L .git/$marker ]] || die 'An unfinished Git operation exists.'
     done
@@ -121,8 +121,34 @@ clean_worktree() {
     if [[ $flags =~ (^|$'\n')[a-zS]\  ]]; then
         die 'Index contains assume-unchanged or skip-worktree entries.'
     fi
-    changes=$(repo_git status --porcelain=v1 --untracked-files=all) || die 'Unable to inspect worktree.'
-    [[ -z $changes ]] || die 'Worktree has local modifications or non-ignored untracked files.'
+    # Do not enumerate private runtime trees if their ignore rules were lost.
+    [[ -s .gitignore && ! -L .gitignore ]] ||
+        die 'Missing or empty .gitignore. Inspect git diff HEAD -- .gitignore before restoring it.'
+    if ! repo_git diff --quiet HEAD -- .gitignore; then
+        log 'WARNING: .gitignore changed. Review git diff HEAD -- .gitignore before handling untracked files.'
+    fi
+    changes=$(repo_git status --porcelain=v1 --untracked-files=normal --no-renames) || die 'Unable to inspect worktree.'
+    if [[ -n $changes ]]; then
+        log 'Local changes (up to 20 entries; untracked directories collapsed):'
+        while IFS= read -r line; do
+            path=${line:3}
+            if (( shown < 20 )); then
+                printf '  %s\n' "$line"
+                if [[ $line != '?? '* && -f $path && ! -s $path ]]; then
+                    log '    WARNING: tracked file is empty.'
+                fi
+                shown=$((shown + 1))
+            fi
+        done <<< "$changes"
+        repo_git status --porcelain=v1 --untracked-files=all --no-renames |
+            awk '/^\?\? / {n++; p=substr($0,4); split(p,a,"/"); d=(index(p,"/") ? a[1]"/" : "(root)"); count[d]++}
+                 END {print "Untracked files:",n+0; for (d in count) if (++i<=20) print "  "d,count[d]}'
+        if [[ $changes == *'?? plugins/'* ]]; then
+            log 'Untracked plugin sources may conflict with incoming paths. Keep manual packages outside the checkout.'
+        fi
+        log 'Review git diff --stat HEAD. Back up local files outside the checkout before retrying.'
+        die 'Worktree has local modifications or non-ignored untracked files.'
+    fi
 }
 clean_worktree
 tracked=$(repo_git ls-files -- "${PROTECTED[@]}")
@@ -212,11 +238,17 @@ done
 check_new_paths() {
     local path parent
     while IFS= read -r -d '' path; do
-        [[ ! -e $path && ! -L $path ]] || return 1
+        if [[ -e $path || -L $path ]]; then
+            printf 'Incoming path already exists: %q\n' "$path" >&2
+            return 1
+        fi
         parent=$path
         while [[ $parent == */* ]]; do
             parent=${parent%/*}
-            [[ ! -L $parent && ( ! -e $parent || -d $parent ) ]] || return 1
+            if [[ -L $parent || ( -e $parent && ! -d $parent ) ]]; then
+                printf 'Incoming path blocked by: %q\n' "$parent" >&2
+                return 1
+            fi
         done
     done
 }
@@ -261,7 +293,7 @@ if (( auth_enabled )); then
     log "Authorization schema: installed=$schema target=$target_schema."
 fi
 if changed deploy/systemd; then units_changed=1; fi
-if changed deploy/update.sh deploy/service_auth_mode.py; then tool_changed=1; fi
+if changed deploy/update.sh deploy/service_auth_mode.py deploy/plugin_update.py; then tool_changed=1; fi
 if changed napcat ':(exclude)napcat/.env.example'; then compose_changed=1; fi
 if changed bot/mc_api.py; then update_api=1; fi
 if changed bot/bot.py bot/binding_service.py bot/notify_client.py bot/plugins; then update_bot=1; fi
@@ -270,6 +302,23 @@ if (( deps || migration )) || changed bot ':(exclude)bot/.env.example' ':(exclud
     ':(exclude)bot/plugins'; then
     update_api=1 update_bot=1
 fi
+enabled_plugins=
+declare -a plugin_updates=() plugin_args=()
+plugin_config() {
+    "$PYTHON" -I -B deploy/service_auth_mode.py "$BOT" --plugins 2>/dev/null
+}
+current_plugins=$(repo_git ls-tree "$head" -- plugins) || die 'Cannot inspect installed plugin tree.'
+target_plugins=$(repo_git ls-tree "$target" -- plugins) || die 'Cannot inspect target plugin tree.'
+if [[ -n $current_plugins || -n $target_plugins ]]; then
+    enabled_plugins=$(plugin_config) || die 'Unable to validate EXTERNAL_PLUGINS for the Bot unit.'
+    planned=$("$PYTHON" -I -B deploy/plugin_update.py plan "$head" "$target" <<< "$enabled_plugins") ||
+        die 'Unable to validate managed plugin metadata or installed versions.'
+    if [[ -n $planned ]]; then
+        mapfile -t plugin_updates <<< "$planned"
+        update_api=1 update_bot=1
+    fi
+fi
+log "Managed plugin installations/upgrades: ${#plugin_updates[@]}."
 log "Changes (1=yes): dependencies=$deps migration=$migration systemd=$units_changed napcat=$compose_changed updater=$tool_changed."
 log "Planned service operations (1=yes): API=$update_api Bot=$update_bot."
 log 'Review target commit and CI manually before Apply. Service changes require a maintenance window.'
@@ -293,7 +342,7 @@ fi
 [[ $mode == apply ]] || exit 0
 (( ! units_changed && ! compose_changed && ! tool_changed )) ||
     die 'Apply does not install unit changes, modify NapCat or replace the running updater.'
-[[ $head != "$target" ]] || (( migration )) ||
+[[ $head != "$target" ]] || (( migration || ${#plugin_updates[@]} )) ||
     die 'HEAD is already at the target. No upgrade ran. After a failed run, follow manual recovery.'
 
 required_files=(bot/bot.py bot/mc_api.py requirements.txt)
@@ -407,7 +456,7 @@ if (( update_api || update_bot )); then
         log 'The running Bot did not report the expected components. Bot will be restarted and verified.'
     fi
 fi
-if (( deps )); then
+if (( deps || ${#plugin_updates[@]} )); then
     phase=wheel-download
     scratch=$(mktemp -d /tmp/mc-qq-tools-update.XXXXXXXX) || die 'Cannot create private download directory.'
     repo_git show "$target:requirements.txt" >"$scratch/requirements.txt" || die 'Cannot read target lock file.'
@@ -417,9 +466,16 @@ if (( deps )); then
         {line=$0; sub(marker,"",line); if (line !~ /^[a-zA-Z0-9][a-zA-Z0-9._-]*(\[[a-zA-Z0-9._,-]+\])?==[0-9][a-zA-Z0-9.!+-]*$/) bad=1; n++}
         END {exit !(n && !bad)}' "$scratch/requirements.txt" || die 'Target lock contains unreviewed directives or unpinned packages.'
     mkdir "$scratch/wheels"
-    pip_locked download --index-url https://pypi.org/simple --only-binary=:all: \
-        --dest "$scratch/wheels" -r "$scratch/requirements.txt" >/dev/null 2>&1 ||
-        die 'Dependency wheel download failed.'
+    if (( deps )); then
+        pip_locked download --index-url https://pypi.org/simple --only-binary=:all: \
+            --dest "$scratch/wheels" -r "$scratch/requirements.txt" >/dev/null 2>&1 ||
+            die 'Dependency wheel download failed.'
+    fi
+    if (( ${#plugin_updates[@]} )); then
+        PIP_CONFIG_FILE=/dev/null "$PYTHON" -I -B deploy/plugin_update.py prepare "$target" "$scratch" \
+            "${plugin_updates[@]}" >/dev/null 2>&1 || die 'Plugin build or offline dependency preflight failed.'
+        plugin_args=(-c "$scratch/constraints.txt" "$scratch"/built/*.whl)
+    fi
     log 'Target dependency wheels downloaded before stopping services.'
 fi
 
@@ -433,6 +489,10 @@ clean_worktree
     die 'HEAD or branch changed during preflight.'
 checked_modes=$(shared_component_modes) || exit 1
 [[ $checked_modes == "$component_modes" ]] || die 'The service component modes changed during preflight.'
+if [[ -n $enabled_plugins ]]; then
+    checked_plugins=$(plugin_config) || die 'Unable to recheck EXTERNAL_PLUGINS.'
+    [[ $checked_plugins == "$enabled_plugins" ]] || die 'EXTERNAL_PLUGINS changed during preflight.'
+fi
 phase=stop
 if (( update_bot )); then
     systemctl stop "$BOT" >/dev/null 2>&1 || die 'Failed to stop Bot.'
@@ -457,10 +517,10 @@ if [[ $head != "$target" ]]; then
     log "Updated source to $target."
 fi
 [[ $(repo_git rev-parse HEAD) == "$target" ]] || die 'HEAD does not match requested target.'
-if (( deps )); then
+if (( deps || ${#plugin_updates[@]} )); then
     phase=dependencies
     pip_locked install --no-index --find-links "$scratch/wheels" --only-binary=:all: \
-        -r "$scratch/requirements.txt" >/dev/null 2>&1 && pip_locked check >/dev/null 2>&1 ||
+        -r "$scratch/requirements.txt" "${plugin_args[@]}" >/dev/null 2>&1 && pip_locked check >/dev/null 2>&1 ||
         die 'Dependency installation or pip check failed.'
     log 'Locked dependencies installed and checked.'
 fi
